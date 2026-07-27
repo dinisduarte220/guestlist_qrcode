@@ -99,6 +99,10 @@ async function setupNavigationBar() {
                 dashboardHref = '/scanner';
                 dashboardLabel = 'Scanner';
                 dashboardIcon = 'fa-qrcode';
+            } else if (user.role === 'manager') {
+                dashboardHref = '/manager';
+                dashboardLabel = 'Painel Manager';
+                dashboardIcon = 'fa-user-gear';
             }
 
             nav.innerHTML = `
@@ -126,6 +130,7 @@ let selectedGuestlistId = null;
 if (document.getElementById('eventsgrid')) {
     document.addEventListener('DOMContentLoaded', () => {
         setupNavigationBar();
+        loadFeaturedCarousel();
         loadEvents();
         setupFilterListeners();
         checkQueryParameters();
@@ -288,6 +293,15 @@ async function openPurchaseFlow(eventId) {
         document.getElementById('modal-event-location').innerHTML = `<i class="fa-solid fa-location-dot"></i> ${data.event.location}`;
         document.getElementById('modal-event-price').innerText = `${parseFloat(data.event.ticket_price).toFixed(2)}€`;
 
+        const seatContainer = document.getElementById('seat-selection-container');
+        if (data.event.has_seating) {
+            seatContainer.style.display = 'block';
+            await renderSeatSelector(eventId);
+        } else {
+            seatContainer.style.display = 'none';
+            document.getElementById('selected-seat-number').value = '';
+        }
+
         openModal('modal-buy-ticket');
 
     } catch (err) {
@@ -303,6 +317,13 @@ if (confirmPurchaseBtn) {
         if (!checkoutEventId) return;
 
         const promoCode = document.getElementById('buy-promo-code').value.trim();
+        const seatContainer = document.getElementById('seat-selection-container');
+        const seatNumber = document.getElementById('selected-seat-number').value;
+
+        if (seatContainer && seatContainer.style.display === 'block' && !seatNumber) {
+            showToast('Por favor, escolhe um lugar antes de pagar.', 'error');
+            return;
+        }
 
         try {
             confirmPurchaseBtn.disabled = true;
@@ -313,7 +334,8 @@ if (confirmPurchaseBtn) {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     eventId: checkoutEventId,
-                    promoCode: promoCode || null
+                    promoCode: promoCode || null,
+                    seatNumber: seatNumber || null
                 })
             });
 
@@ -325,6 +347,7 @@ if (confirmPurchaseBtn) {
                 showToast(data.message || 'Bilhete adquirido com sucesso!', 'success');
                 closeModal('modal-buy-ticket');
                 document.getElementById('buy-promo-code').value = '';
+                document.getElementById('selected-seat-number').value = '';
                 
                 // Redirect to Client Vault
                 setTimeout(() => {
@@ -422,4 +445,181 @@ if (confirmGlBtn) {
             confirmGlBtn.innerHTML = '<i class="fa-solid fa-user-check"></i> Confirmar Nome';
         }
     });
+}
+
+// ==========================================
+// FEATURED CAROUSEL LOGIC
+// ==========================================
+let carouselIndex = 0;
+let carouselSlides = [];
+let carouselInterval = null;
+
+async function loadFeaturedCarousel() {
+    const section = document.getElementById('featured-carousel-section');
+    const track = document.getElementById('carousel-track');
+    const indicators = document.getElementById('carousel-indicators');
+    if (!section || !track || !indicators) return;
+
+    try {
+        const res = await fetch('/api/events?featured=true');
+        if (!res.ok) return;
+        const featuredEvents = await res.json();
+        
+        if (featuredEvents.length === 0) {
+            section.style.display = 'none';
+            return;
+        }
+
+        section.style.display = 'block';
+        track.innerHTML = '';
+        indicators.innerHTML = '';
+        carouselSlides = featuredEvents;
+        
+        featuredEvents.forEach((evt, idx) => {
+            const dateObj = new Date(evt.date);
+            const dateStr = dateObj.toLocaleDateString('pt-PT', { weekday: 'long', day: '2-digit', month: 'short' });
+            const timeStr = dateObj.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+            const price = parseFloat(evt.ticket_price);
+            const priceDisplay = price === 0 ? 'Grátis' : `${price.toFixed(2)}€`;
+
+            track.innerHTML += `
+                <div class="carousel-slide bg-${evt.image_url || 'default_event'} ${idx === 0 ? 'active-slide' : ''}" style="width: 100%;">
+                    <div class="carousel-overlay"></div>
+                    <div class="carousel-content">
+                        <span class="carousel-tag">${evt.event_style || 'Destaque'}</span>
+                        <h2 class="carousel-title">${evt.title}</h2>
+                        <div class="carousel-info">
+                            <span><i class="fa-regular fa-calendar"></i> ${dateStr} às ${timeStr}</span>
+                            <span><i class="fa-solid fa-location-dot"></i> ${evt.location}</span>
+                            <span><i class="fa-solid fa-ticket"></i> ${priceDisplay}</span>
+                        </div>
+                        <p class="carousel-desc">${evt.description || 'Um evento exclusivo que não vais querer perder. Adquire já o teu passe!'}</p>
+                        <div style="margin-top: 0.5rem; display: flex; gap: 0.8rem;">
+                            <button class="btn-primary" onclick="openPurchaseFlow(${evt.id})"><i class="fa-solid fa-ticket"></i> Bilhetes</button>
+                            <button class="btn-secondary" style="background: rgba(255,255,255,0.05);" onclick="openGuestlistFlow(${evt.id})">GuestList</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            indicators.innerHTML += `
+                <div class="carousel-dot ${idx === 0 ? 'active' : ''}" onclick="goToSlide(${idx})"></div>
+            `;
+        });
+
+        startCarouselAutoPlay();
+
+    } catch (err) {
+        console.error("Error loading carousel:", err);
+    }
+}
+
+function updateCarousel() {
+    const track = document.getElementById('carousel-track');
+    const dots = document.querySelectorAll('.carousel-dot');
+    const slides = document.querySelectorAll('.carousel-slide');
+    if (!track || slides.length === 0) return;
+
+    if (carouselIndex >= carouselSlides.length) carouselIndex = 0;
+    if (carouselIndex < 0) carouselIndex = carouselSlides.length - 1;
+
+    track.style.transform = `translateX(-${carouselIndex * 100}%)`;
+
+    slides.forEach((slide, idx) => {
+        if (idx === carouselIndex) {
+            slide.classList.add('active-slide');
+        } else {
+            slide.classList.remove('active-slide');
+        }
+    });
+
+    dots.forEach((dot, idx) => {
+        if (idx === carouselIndex) {
+            dot.classList.add('active');
+        } else {
+            dot.classList.remove('active');
+        }
+    });
+}
+
+function moveCarousel(direction) {
+    stopCarouselAutoPlay();
+    carouselIndex += direction;
+    updateCarousel();
+    startCarouselAutoPlay();
+}
+
+function goToSlide(index) {
+    stopCarouselAutoPlay();
+    carouselIndex = index;
+    updateCarousel();
+    startCarouselAutoPlay();
+}
+
+function startCarouselAutoPlay() {
+    if (carouselSlides.length <= 1) return;
+    carouselInterval = setInterval(() => {
+        carouselIndex++;
+        updateCarousel();
+    }, 5000);
+}
+
+function stopCarouselAutoPlay() {
+    if (carouselInterval) clearInterval(carouselInterval);
+}
+
+// ==========================================
+// INTERACTIVE SEAT SELECTOR LOGIC
+// ==========================================
+async function renderSeatSelector(eventId) {
+    const grid = document.getElementById('checkout-seat-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    document.getElementById('selected-seat-number').value = '';
+
+    try {
+        const res = await fetch(`/api/events/${eventId}/booked-seats`);
+        if (!res.ok) throw new Error("Failed to load seats");
+        const bookedSeats = await res.json();
+
+        const rows = ['A', 'B', 'C', 'D', 'E'];
+        const cols = [1, 2, 3, 4, 5, 6, 7, 8];
+
+        rows.forEach(row => {
+            cols.forEach(col => {
+                const seatId = `${row}${col}`;
+                const isBooked = bookedSeats.includes(seatId);
+
+                const seatBtn = document.createElement('button');
+                seatBtn.type = 'button';
+                seatBtn.className = `seat ${isBooked ? 'occupied' : 'available'}`;
+                seatBtn.innerText = seatId;
+                seatBtn.id = `seat-${seatId}`;
+
+                if (!isBooked) {
+                    seatBtn.onclick = () => selectSeat(seatId);
+                }
+
+                grid.appendChild(seatBtn);
+            });
+        });
+    } catch (err) {
+        console.error(err);
+        grid.innerHTML = `<p style="grid-column:1/-1; color:var(--color-danger); font-size:0.9rem; text-align:center;">Erro ao carregar mapa de lugares.</p>`;
+    }
+}
+
+function selectSeat(seatId) {
+    const previous = document.querySelector('.seat.selected');
+    if (previous) {
+        previous.classList.remove('selected');
+        previous.classList.add('available');
+    }
+
+    const current = document.getElementById(`seat-${seatId}`);
+    if (current) {
+        current.classList.remove('available');
+        current.classList.add('selected');
+        document.getElementById('selected-seat-number').value = seatId;
+    }
 }

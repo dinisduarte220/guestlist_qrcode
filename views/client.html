@@ -153,6 +153,7 @@
                                     </div>
                                     <p style="font-size: 0.9rem; color: #fff; font-weight: 600;"><i class="fa-solid fa-location-dot"></i> ${tk.location}</p>
                                     <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem;"><i class="fa-regular fa-calendar"></i> ${dateStr}</p>
+                                    ${tk.seat_number ? `<p style="font-size: 0.85rem; color: var(--color-primary-hover); font-weight: 700; margin-top: 0.4rem; background: rgba(168, 85, 247, 0.15); display: inline-block; padding: 0.2rem 0.6rem; border-radius: 6px;"><i class="fa-solid fa-chair"></i> Lugar: ${tk.seat_number}</p>` : ''}
                                 </div>
                                 <div class="ticket-pass-footer">
                                     Cód: ${tk.qr_code_data}

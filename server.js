@@ -7,6 +7,19 @@ const qrcode = require('qrcode');
 const pool = require("./db");
 const { requireAuth, generateToken, comparePassword, hashPassword } = require("./auth");
 
+// Database Migrations (Run on startup to ensure schema compatibility)
+(async () => {
+  try {
+    console.log("Checking database schema updates...");
+    await pool.query("ALTER TABLE tickets ADD COLUMN IF NOT EXISTS seat_number VARCHAR(50) DEFAULT NULL;");
+    await pool.query("ALTER TABLE events ADD COLUMN IF NOT EXISTS has_seating BOOLEAN DEFAULT FALSE;");
+    await pool.query("ALTER TABLE events ADD COLUMN IF NOT EXISTS featured BOOLEAN DEFAULT FALSE;");
+    console.log("Database schema is up to date! ✅");
+  } catch (err) {
+    console.error("Migration error during startup:", err);
+  }
+})();
+
 const app = express();
 const PORT = 3000;
 
@@ -29,8 +42,12 @@ app.get('/dashboard', requireAuth(['producer']), (req, res) => {
   res.sendFile(path.join(__dirname, 'views', 'producer.html'));
 });
 
-app.get('/scanner', requireAuth(['producer', 'staff']), (req, res) => {
+app.get('/scanner', requireAuth(['producer', 'staff', 'manager']), (req, res) => {
   res.sendFile(path.join(__dirname, 'views', 'scanner.html'));
+});
+
+app.get('/manager', requireAuth(['manager']), (req, res) => {
+  res.sendFile(path.join(__dirname, 'views', 'manager.html'));
 });
 
 // Serve Public Static Files
@@ -47,7 +64,7 @@ app.post('/api/auth/register', async (req, res) => {
     return res.status(400).json({ error: 'Name, email, and password are required' });
   }
 
-  const selectedRole = ['client', 'promoter', 'producer', 'staff'].includes(role) ? role : 'client';
+  const selectedRole = ['client', 'promoter', 'producer', 'staff', 'manager'].includes(role) ? role : 'client';
 
   try {
     // Check if user already exists
@@ -139,7 +156,7 @@ app.get('/api/auth/me', requireAuth(), (req, res) => {
 
 // Get All Events (with optional filters)
 app.get('/api/events', async (req, res) => {
-  const { search, style, date } = req.query;
+  const { search, style, date, featured } = req.query;
   
   let queryText = `
     SELECT e.*, p.company_name as producer_name 
@@ -165,6 +182,12 @@ app.get('/api/events', async (req, res) => {
   if (date) {
     queryText += ` AND e.date >= $${paramIndex}`;
     params.push(date);
+    paramIndex++;
+  }
+
+  if (featured) {
+    queryText += ` AND e.featured = $${paramIndex}`;
+    params.push(featured === 'true');
     paramIndex++;
   }
 
@@ -314,9 +337,24 @@ app.post('/api/tickets/join-gl', requireAuth(['client']), async (req, res) => {
   }
 });
 
+// Get Booked Seats for an Event
+app.get('/api/events/:id/booked-seats', requireAuth(), async (req, res) => {
+  try {
+    const booked = await pool.query(
+      `SELECT seat_number FROM tickets WHERE event_id = $1 AND seat_number IS NOT NULL AND status != 'Cancelled'`,
+      [req.params.id]
+    );
+    const seatList = booked.rows.map(row => row.seat_number);
+    return res.json(seatList);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Failed to retrieve booked seats' });
+  }
+});
+
 // Purchase Ticket
 app.post('/api/tickets/purchase', requireAuth(['client']), async (req, res) => {
-  const { eventId, promoCode } = req.body;
+  const { eventId, promoCode, seatNumber } = req.body;
   if (!eventId) {
     return res.status(400).json({ error: 'Event ID is required' });
   }
@@ -329,6 +367,22 @@ app.post('/api/tickets/purchase', requireAuth(['client']), async (req, res) => {
     }
     const event = eventRes.rows[0];
     const ticketPrice = parseFloat(event.ticket_price);
+
+    // Validate seating if event requires it
+    if (event.has_seating) {
+      if (!seatNumber) {
+        return res.status(400).json({ error: 'Seat selection is required for this event.' });
+      }
+      
+      // Check if seat is already occupied
+      const seatCheck = await pool.query(
+        `SELECT id FROM tickets WHERE event_id = $1 AND seat_number = $2 AND status != 'Cancelled'`,
+        [eventId, seatNumber]
+      );
+      if (seatCheck.rows.length > 0) {
+        return res.status(400).json({ error: `Seat ${seatNumber} is already occupied.` });
+      }
+    }
 
     // 2. Fetch User wallet
     const userRes = await pool.query('SELECT wallet_balance FROM users WHERE id = $1', [req.user.id]);
@@ -364,9 +418,9 @@ app.post('/api/tickets/purchase', requireAuth(['client']), async (req, res) => {
 
     // Insert Ticket
     await pool.query(
-      `INSERT INTO tickets (event_id, user_id, promoter_id, status, qr_code_data) 
-       VALUES ($1, $2, $3, 'Valid', $4)`,
-      [eventId, req.user.id, promoterId, qrToken]
+      `INSERT INTO tickets (event_id, user_id, promoter_id, status, qr_code_data, seat_number) 
+       VALUES ($1, $2, $3, 'Valid', $4, $5)`,
+      [eventId, req.user.id, promoterId, qrToken, event.has_seating ? seatNumber : null]
     );
 
     // Update Promoter total sales if applicable
@@ -392,7 +446,7 @@ app.get('/api/tickets/my', requireAuth(['client']), async (req, res) => {
   try {
     // 1. Fetch tickets
     const ticketsRes = await pool.query(
-      `SELECT t.id, t.status, t.qr_code_data, t.purchase_date,
+      `SELECT t.id, t.status, t.qr_code_data, t.purchase_date, t.seat_number,
               e.title, e.date, e.location, e.event_style
        FROM tickets t
        JOIN events e ON t.event_id = e.id
@@ -795,32 +849,16 @@ app.post('/api/producers/ban', requireAuth(['producer']), async (req, res) => {
 // SCANNER DOOR VERIFICATION ENGINE (RF04)
 // ==========================================
 
-app.post('/api/verify', requireAuth(['producer', 'staff']), async (req, res) => {
+app.post('/api/verify', requireAuth(['producer', 'staff', 'manager']), async (req, res) => {
   const { qr_code_data } = req.body;
   if (!qr_code_data) {
     return res.status(400).json({ error: 'QR Code data token is required' });
   }
 
   try {
-    // 1. Get the verifier's associated producer ID
-    let verifierProducerId = null;
-    let isStaff = false;
-    let staffEvents = [];
-
-    if (req.user.role === 'producer') {
-      const prodRes = await pool.query('SELECT id FROM producers WHERE user_id = $1', [req.user.id]);
-      if (prodRes.rows.length > 0) {
-        verifierProducerId = prodRes.rows[0].id;
-      }
-    } else if (req.user.role === 'staff') {
-      isStaff = true;
-      const adminEvents = await pool.query('SELECT event_id FROM event_admins WHERE user_id = $1', [req.user.id]);
-      staffEvents = adminEvents.rows.map(row => row.event_id);
-    }
-
-    // 2. Search in tickets
+    // 1. Search in tickets
     const ticketQuery = await pool.query(
-      `SELECT t.id, t.status, t.event_id, t.user_id, e.title as event_title, e.producer_id, u.name as user_name
+      `SELECT t.id, t.status, t.event_id, t.user_id, t.seat_number, e.title as event_title, e.producer_id, u.name as user_name
        FROM tickets t
        JOIN events e ON t.event_id = e.id
        JOIN users u ON t.user_id = u.id
@@ -830,13 +868,6 @@ app.post('/api/verify', requireAuth(['producer', 'staff']), async (req, res) => 
 
     if (ticketQuery.rows.length > 0) {
       const ticket = ticketQuery.rows[0];
-
-      // Verify authorization
-      if (isStaff && !staffEvents.includes(ticket.event_id)) {
-        return res.status(403).json({ status: 'UNAUTHORIZED_VERIFIER', error: 'You are not assigned as door operator for this event.' });
-      } else if (!isStaff && ticket.producer_id !== verifierProducerId) {
-        return res.status(403).json({ status: 'UNAUTHORIZED_VERIFIER', error: 'This ticket belongs to another company events.' });
-      }
 
       // Check if banned
       const banCheck = await pool.query(
@@ -865,12 +896,12 @@ app.post('/api/verify', requireAuth(['producer', 'staff']), async (req, res) => 
 
       return res.json({
         status: 'SUCCESS',
-        message: 'ENTRADA AUTORIZADA (Bilhete)',
-        details: { name: ticket.user_name, event: ticket.event_title }
+        message: ticket.seat_number ? `ENTRADA AUTORIZADA (Lugar: ${ticket.seat_number})` : 'ENTRADA AUTORIZADA (Bilhete)',
+        details: { name: ticket.user_name, event: ticket.event_title, seat_number: ticket.seat_number }
       });
     }
 
-    // 3. Search in guestlist entries
+    // 2. Search in guestlist entries
     const glQuery = await pool.query(
       `SELECT gle.id, gle.status, gle.user_id, gl.name as guestlist_name, e.id as event_id, e.title as event_title, e.producer_id, u.name as user_name
        FROM guestlist_entries gle
@@ -883,13 +914,6 @@ app.post('/api/verify', requireAuth(['producer', 'staff']), async (req, res) => 
 
     if (glQuery.rows.length > 0) {
       const entry = glQuery.rows[0];
-
-      // Verify authorization
-      if (isStaff && !staffEvents.includes(entry.event_id)) {
-        return res.status(403).json({ status: 'UNAUTHORIZED_VERIFIER', error: 'You are not assigned as door operator for this event.' });
-      } else if (!isStaff && entry.producer_id !== verifierProducerId) {
-        return res.status(403).json({ status: 'UNAUTHORIZED_VERIFIER', error: 'This guestlist belongs to another company events.' });
-      }
 
       // Check if banned
       const banCheck = await pool.query(
@@ -932,6 +956,196 @@ app.post('/api/verify', requireAuth(['producer', 'staff']), async (req, res) => 
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Verification failed' });
+  }
+});
+
+
+// ==========================================
+// MANAGER DASHBOARD API
+// ==========================================
+
+// Get global system stats
+app.get('/api/manager/stats', requireAuth(['manager']), async (req, res) => {
+  try {
+    const usersCount = await pool.query('SELECT COUNT(*) FROM users');
+    const eventsCount = await pool.query('SELECT COUNT(*) FROM events');
+    const ticketsCount = await pool.query('SELECT COUNT(*) FROM tickets');
+    const consumedTickets = await pool.query("SELECT COUNT(*) FROM tickets WHERE status = 'Consumed'");
+    
+    const revenueRes = await pool.query(
+      `SELECT COALESCE(SUM(e.ticket_price), 0) as total_rev 
+       FROM tickets t 
+       JOIN events e ON t.event_id = e.id 
+       WHERE t.status != 'Cancelled'`
+    );
+
+    const rolesCount = await pool.query(
+      'SELECT role, COUNT(*) as count FROM users GROUP BY role'
+    );
+
+    return res.json({
+      totals: {
+        users: parseInt(usersCount.rows[0].count),
+        events: parseInt(eventsCount.rows[0].count),
+        tickets: parseInt(ticketsCount.rows[0].count),
+        checkins: parseInt(consumedTickets.rows[0].count),
+        revenue: parseFloat(revenueRes.rows[0].total_rev).toFixed(2)
+      },
+      roles: rolesCount.rows
+    });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Failed to fetch manager stats' });
+  }
+});
+
+// Get all users
+app.get('/api/manager/users', requireAuth(['manager']), async (req, res) => {
+  try {
+    const users = await pool.query(
+      'SELECT id, name, email, role, wallet_balance, created_at FROM users ORDER BY name ASC'
+    );
+    return res.json(users.rows);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Failed to fetch users' });
+  }
+});
+
+// Update user role
+app.put('/api/manager/users/:id/role', requireAuth(['manager']), async (req, res) => {
+  const { role } = req.body;
+  const userId = req.params.id;
+
+  if (!['client', 'promoter', 'producer', 'staff', 'manager'].includes(role)) {
+    return res.status(400).json({ error: 'Invalid role' });
+  }
+
+  try {
+    // Get user details
+    const userRes = await pool.query('SELECT name, email FROM users WHERE id = $1', [userId]);
+    if (userRes.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    const user = userRes.rows[0];
+
+    await pool.query('BEGIN');
+    
+    // Update role
+    await pool.query('UPDATE users SET role = $1 WHERE id = $2', [role, userId]);
+
+    // Handle producer profile creation
+    if (role === 'producer') {
+      const prodExist = await pool.query('SELECT id FROM producers WHERE user_id = $1', [userId]);
+      if (prodExist.rows.length === 0) {
+        await pool.query(
+          `INSERT INTO producers (user_id, company_name) VALUES ($1, $2)`,
+          [userId, `${user.name} Productions`]
+        );
+      }
+    }
+
+    // Handle promoter profile creation
+    if (role === 'promoter') {
+      const promoExist = await pool.query('SELECT id FROM promoters WHERE user_id = $1', [userId]);
+      if (promoExist.rows.length === 0) {
+        // Find first available producer to link
+        const defaultProd = await pool.query('SELECT id FROM producers LIMIT 1');
+        const prodId = defaultProd.rows.length > 0 ? defaultProd.rows[0].id : null;
+        const promoCode = `PROMO-${userId}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        
+        await pool.query(
+          `INSERT INTO promoters (user_id, producer_id, promo_code, total_sales) VALUES ($1, $2, $3, 0)`,
+          [userId, prodId, promoCode]
+        );
+      }
+    }
+
+    await pool.query('COMMIT');
+    return res.json({ success: true, message: `Role updated to ${role} successfully.` });
+  } catch (err) {
+    await pool.query('ROLLBACK');
+    console.error(err);
+    return res.status(500).json({ error: 'Failed to update user role' });
+  }
+});
+
+// Update user wallet balance
+app.put('/api/manager/users/:id/wallet', requireAuth(['manager']), async (req, res) => {
+  const { amount } = req.body;
+  const userId = req.params.id;
+  const parsedAmount = parseFloat(amount);
+
+  if (isNaN(parsedAmount)) {
+    return res.status(400).json({ error: 'Invalid wallet amount' });
+  }
+
+  try {
+    const updated = await pool.query(
+      'UPDATE users SET wallet_balance = $1 WHERE id = $2 RETURNING wallet_balance',
+      [parsedAmount, userId]
+    );
+    if (updated.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    return res.json({ success: true, wallet_balance: updated.rows[0].wallet_balance });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Failed to update wallet balance' });
+  }
+});
+
+// Delete user
+app.delete('/api/manager/users/:id', requireAuth(['manager']), async (req, res) => {
+  const userId = req.params.id;
+
+  if (parseInt(userId) === req.user.id) {
+    return res.status(400).json({ error: 'Cannot delete your own manager account.' });
+  }
+
+  try {
+    const result = await pool.query('DELETE FROM users WHERE id = $1 RETURNING id', [userId]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    return res.json({ success: true, message: 'User deleted successfully.' });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Failed to delete user' });
+  }
+});
+
+// Get all events
+app.get('/api/manager/events', requireAuth(['manager']), async (req, res) => {
+  try {
+    const events = await pool.query(
+      `SELECT e.id, e.title, e.date, e.location, e.ticket_price, e.has_seating, e.featured,
+              p.company_name as producer_name,
+              (SELECT COUNT(*) FROM tickets WHERE event_id = e.id) as tickets_sold,
+              (SELECT COUNT(*) FROM guestlist_entries gle JOIN guestlists gl ON gle.guestlist_id = gl.id WHERE gl.event_id = e.id) as gl_entries
+       FROM events e
+       JOIN producers p ON e.producer_id = p.id
+       ORDER BY e.date ASC`
+    );
+    return res.json(events.rows);
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Failed to fetch events list' });
+  }
+});
+
+// Delete event
+app.delete('/api/manager/events/:id', requireAuth(['manager']), async (req, res) => {
+  const eventId = req.params.id;
+  try {
+    const result = await pool.query('DELETE FROM events WHERE id = $1 RETURNING id', [eventId]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Event not found' });
+    }
+    return res.json({ success: true, message: 'Event deleted successfully.' });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Failed to delete event' });
   }
 });
 

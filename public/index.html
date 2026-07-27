@@ -24,8 +24,22 @@
 
     <!-- Main Page Content -->
     <main id="content">
+        <!-- Featured Events Carousel -->
+        <div id="featured-carousel-section" class="featured-carousel" style="display: none;">
+            <div class="carousel-track-container">
+                <div id="carousel-track" class="carousel-track">
+                    <!-- Slides rendered dynamically -->
+                </div>
+            </div>
+            <button class="carousel-control prev" onclick="moveCarousel(-1)"><i class="fa-solid fa-chevron-left"></i></button>
+            <button class="carousel-control next" onclick="moveCarousel(1)"><i class="fa-solid fa-chevron-right"></i></button>
+            <div id="carousel-indicators" class="carousel-indicators">
+                <!-- Dots rendered dynamically -->
+            </div>
+        </div>
+
         <div class="glass-panel" style="margin-bottom: 2rem; padding: 1.5rem;">
-            <h1>Eventos em Destaque</h1>
+            <h1>Descobrir Eventos</h1>
             <p class="subtitle" style="margin-bottom: 1rem;">Descobre as melhores noites, adere a GuestLists exclusivas e adquire os teus ingressos digitais de forma segura.</p>
             
             <!-- Search & Filters Panel -->
@@ -76,6 +90,33 @@
                     <input type="text" id="buy-promo-code" class="input-field" style="padding-left: 1rem; text-transform: uppercase;" placeholder="Ex: LISBONPR">
                     <p style="font-size: 0.8rem; color: var(--color-primary-hover); margin-top: 0.3rem;">Insere o código do teu promotor para validar a entrada dele.</p>
                 </div>
+                
+                <!-- Seat Selection Container (Toggled via JS) -->
+                <div id="seat-selection-container" style="display: none; margin-top: 1.5rem; border-top: 1px solid var(--border-color); padding-top: 1rem;">
+                    <label style="display: block; font-size: 0.9rem; font-weight: 500; margin-bottom: 0.8rem; color: var(--text-muted);"><i class="fa-solid fa-chair" style="color:var(--color-primary-hover);"></i> Escolhe o teu Lugar:</label>
+                    <div class="stage-container">
+                        <div class="stage-screen">PALCO / STAGE</div>
+                    </div>
+                    <div id="checkout-seat-grid" class="seat-grid">
+                        <!-- Seats populated dynamically -->
+                    </div>
+                    <div class="seating-legend">
+                        <div class="legend-item">
+                            <div class="legend-dot available"></div>
+                            <span>Livre</span>
+                        </div>
+                        <div class="legend-item">
+                            <div class="legend-dot selected"></div>
+                            <span>Teu Lugar</span>
+                        </div>
+                        <div class="legend-item">
+                            <div class="legend-dot occupied"></div>
+                            <span>Ocupado</span>
+                        </div>
+                    </div>
+                    <input type="hidden" id="selected-seat-number">
+                </div>
+
                 <div class="glass-panel" style="padding: 1rem; margin-top: 1.5rem; background: rgba(255, 255, 255, 0.02);">
                     <div style="display: flex; justify-content: space-between; font-weight: 600;">
                         <span>Preço do Bilhete:</span>

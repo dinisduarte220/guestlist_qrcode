@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Event QR GuestList - Painel Manager</title>
+    <!-- Favicon -->
+    <link rel="shortcut icon" href="assets/IMG/favicon.ico" type="image/x-icon">
+    <!-- CSS Stylesheet -->
+    <link rel="stylesheet" href="style.css">
+    <!-- Icon Libraries -->
+    <script src="https://kit.fontawesome.com/207c253573.js" crossorigin="anonymous"></script>
+    <style>
+        .tab-btn {
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            font-size: 1.05rem;
+            font-weight: 600;
+            padding: 0.5rem 1rem;
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            transition: var(--transition);
+        }
+        .tab-btn.active {
+            color: var(--color-primary-hover);
+            border-bottom: 2px solid var(--color-primary-hover);
+        }
+        .tab-content {
+            display: none;
+            margin-top: 1.5rem;
+        }
+        .tab-content.active {
+            display: block;
+        }
+        .input-wallet {
+            width: 75px;
+            padding: 0.4rem;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            color: #fff;
+            text-align: center;
+            outline: none;
+        }
+        .input-wallet:focus {
+            border-color: var(--color-accent);
+        }
+        .action-icon-btn {
+            background: rgba(239, 68, 68, 0.1);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            color: var(--color-danger);
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: var(--transition);
+        }
+        .action-icon-btn:hover {
+            background: var(--color-danger);
+            color: white;
+            transform: scale(1.05);
+        }
+        .update-wallet-btn {
+            background: rgba(6, 182, 212, 0.1);
+            border: 1px solid rgba(6, 182, 212, 0.3);
+            color: var(--color-accent);
+            padding: 0.4rem 0.6rem;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: var(--transition);
+            font-size: 0.8rem;
+            font-weight: 600;
+        }
+        .update-wallet-btn:hover {
+            background: var(--color-accent);
+            color: var(--text-dark);
+        }
+    </style>
+</head>
+<body>
+    <!-- Top Navigation Bar -->
+    <header id="topbar">
+        <img id="logo" src="./assets/IMG/logo.png" alt="logo" onclick="window.location.href='/'">
+        <nav id="topbar-nav">
+            <a href="/"><i class="fa-solid fa-house"></i> Eventos</a>
+            <a href="/scanner" class="btn-secondary"><i class="fa-solid fa-qrcode"></i> Abrir Scanner</a>
+            <a href="#" id="btn-logout" class="btn-secondary" onclick="logout(event)"><i class="fa-solid fa-right-from-bracket"></i> Sair</a>
+        </nav>
+    </header>
+
+    <main id="content">
+        <div style="margin-bottom: 2rem;">
+            <h1 id="manager-greeting">Olá, Admin!</h1>
+            <p class="subtitle" style="margin-bottom: 0;">Painel de Controlo Geral. Monitoriza estatísticas globais, edita cargos de utilizadores e gere eventos no sistema.</p>
+        </div>
+
+        <!-- Global Stats Panel -->
+        <div class="analytics-grid">
+            <div class="analytics-card" style="border-left: 4px solid var(--color-primary);">
+                <div class="title">Volume Faturado Global</div>
+                <div class="value" id="stat-revenue">0.00€</div>
+            </div>
+            <div class="analytics-card" style="border-left: 4px solid var(--color-secondary);">
+                <div class="title">Bilhetes Emitidos</div>
+                <div class="value" id="stat-tickets">0</div>
+            </div>
+            <div class="analytics-card" style="border-left: 4px solid var(--color-success);">
+                <div class="title">Check-ins Porta</div>
+                <div class="value" id="stat-checkins">0</div>
+            </div>
+            <div class="analytics-card" style="border-left: 4px solid var(--color-accent);">
+                <div class="title">Utilizadores Ativos</div>
+                <div class="value" id="stat-users">0</div>
+            </div>
+        </div>
+
+        <!-- Tabbed Navigation -->
+        <div style="border-bottom: 1px solid var(--border-color); display: flex; gap: 1rem; margin-bottom: 1rem;">
+            <button class="tab-btn active" onclick="switchTab('tab-users', event)"><i class="fa-solid fa-user-gear"></i> Utilizadores e Roles</button>
+            <button class="tab-btn" onclick="switchTab('tab-events', event)"><i class="fa-solid fa-calendar-days"></i> Gerir Eventos</button>
+        </div>
+
+        <!-- TAB 1: Users & Roles Manager -->
+        <div id="tab-users" class="tab-content active">
+            <div class="glass-panel">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem;">
+                    <h3>Gestão de Utilizadores</h3>
+                    <div class="search-input-wrapper" style="max-width: 320px; min-width: 250px; margin-bottom: 0;">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                        <input type="text" id="input-search-users" class="input-field" placeholder="Procurar por nome ou email..." oninput="filterUsers()">
+                    </div>
+                </div>
+
+                <div class="table-container" style="margin-top: 0;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Nome</th>
+                                <th>Email</th>
+                                <th>Cargo (Role)</th>
+                                <th>Carteira Digital (€)</th>
+                                <th>Data de Registo</th>
+                                <th>Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody id="users-tbody">
+                            <!-- Populated via JS -->
+                            <tr><td colspan="6" style="text-align: center; color: var(--text-muted);">A carregar utilizadores...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 2: Events Manager -->
+        <div id="tab-events" class="tab-content">
+            <div class="glass-panel">
+                <h3>Monitorização e Eliminação de Eventos</h3>
+                <div class="table-container" style="margin-top: 1rem;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Título do Evento</th>
+                                <th>Organizador (Producer)</th>
+                                <th>Data</th>
+                                <th>Local</th>
+                                <th>Configurações</th>
+                                <th>Bilhetes / Guestlist</th>
+                                <th>Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody id="events-tbody">
+                            <!-- Populated via JS -->
+                            <tr><td colspan="7" style="text-align: center; color: var(--text-muted);">A carregar eventos...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="toast">
+        <span id="toast-icon"></span>
+        <span id="toast-message">Notification message</span>
+    </div>
+
+    <!-- Frontend Core Scripts -->
+    <script src="script.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            loadManagerDashboard();
+        });
+
+        // Tab routing
+        function switchTab(tabId, event) {
+            document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
+            
+            event.currentTarget.classList.add('active');
+            document.getElementById(tabId).classList.add('active');
+        }
+
+        let allUsers = [];
+
+        async function loadManagerDashboard() {
+            try {
+                // 1. Fetch Stats
+                const statsRes = await fetch('/api/manager/stats');
+                if (!statsRes.ok) {
+                    if (statsRes.status === 401 || statsRes.status === 403) {
+                        window.location.href = '/login.html';
+                        return;
+                    }
+                    showToast('Erro ao carregar métricas.', 'error');
+                    return;
+                }
+                const stats = await statsRes.json();
+
+                // Set greeting name
+                const user = JSON.parse(localStorage.getItem('user'));
+                if (user) {
+                    document.getElementById('manager-greeting').innerText = `Olá, ${user.name}!`;
+                }
+
+                // Render metrics
+                document.getElementById('stat-revenue').innerText = `${parseFloat(stats.totals.revenue).toFixed(2)}€`;
+                document.getElementById('stat-tickets').innerText = stats.totals.tickets;
+                document.getElementById('stat-checkins').innerText = stats.totals.checkins;
+                document.getElementById('stat-users').innerText = stats.totals.users;
+
+                // 2. Fetch Users
+                await loadUsersList();
+
+                // 3. Fetch Events
+                await loadEventsList();
+
+            } catch (err) {
+                console.error(err);
+                showToast('Erro ao ligar ao servidor.', 'error');
+            }
+        }
+
+        async function loadUsersList() {
+            try {
+                const res = await fetch('/api/manager/users');
+                if (!res.ok) throw new Error();
+                allUsers = await res.json();
+                renderUsersTable(allUsers);
+            } catch (err) {
+                console.error(err);
+                showToast('Falha ao carregar lista de utilizadores.', 'error');
+            }
+        }
+
+        function renderUsersTable(users) {
+            const tbody = document.getElementById('users-tbody');
+            tbody.innerHTML = '';
+
+            if (users.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--text-muted);">Nenhum utilizador encontrado.</td></tr>`;
+                return;
+            }
+
+            const currentUser = JSON.parse(localStorage.getItem('user'));
+
+            users.forEach(u => {
+                const regDate = new Date(u.created_at).toLocaleDateString('pt-PT');
+                const isSelf = currentUser && currentUser.id === u.id;
+
+                tbody.innerHTML += `
+                    <tr>
+                        <td style="font-weight:600; color:#fff;">${u.name} ${isSelf ? ' <span style="font-size:0.75rem; color:var(--color-primary-hover); font-weight:normal;">(Tu)</span>' : ''}</td>
+                        <td>${u.email}</td>
+                        <td>
+                            <select class="manager-role-select" onchange="changeUserRole(${u.id}, this.value)" ${isSelf ? 'disabled' : ''}>
+                                <option value="client" ${u.role === 'client' ? 'selected' : ''}>Cliente</option>
+                                <option value="promoter" ${u.role === 'promoter' ? 'selected' : ''}>Promotor (RP)</option>
+                                <option value="producer" ${u.role === 'producer' ? 'selected' : ''}>Produtor (Organizador)</option>
+                                <option value="staff" ${u.role === 'staff' ? 'selected' : ''}>Staff Portaria</option>
+                                <option value="manager" ${u.role === 'manager' ? 'selected' : ''}>Manager Geral</option>
+                            </select>
+                        </td>
+                        <td>
+                            <div style="display: flex; align-items: center; gap: 0.4rem;">
+                                <input type="number" id="wallet-input-${u.id}" class="input-wallet" value="${parseFloat(u.wallet_balance).toFixed(2)}" step="0.5" min="0">
+                                <button class="update-wallet-btn" onclick="updateUserWallet(${u.id})"><i class="fa-solid fa-save"></i></button>
+                            </div>
+                        </td>
+                        <td>${regDate}</td>
+                        <td>
+                            <button class="action-icon-btn" onclick="deleteUser(${u.id}, '${u.name.replace(/'/g, "\\'")}')" ${isSelf ? 'style="opacity:0.3; cursor:not-allowed;" disabled' : ''}>
+                                <i class="fa-solid fa-trash-can"></i>
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            });
+        }
+
+        function filterUsers() {
+            const query = document.getElementById('input-search-users').value.toLowerCase().trim();
+            if (!query) {
+                renderUsersTable(allUsers);
+                return;
+            }
+
+            const filtered = allUsers.filter(u => 
+                u.name.toLowerCase().includes(query) || 
+                u.email.toLowerCase().includes(query) ||
+                u.role.toLowerCase().includes(query)
+            );
+            renderUsersTable(filtered);
+        }
+
+        async function changeUserRole(userId, newRole) {
+            try {
+                const res = await fetch(`/api/manager/users/${userId}/role`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ role: newRole })
+                });
+
+                const data = await res.json();
+                if (!res.ok) {
+                    showToast(data.error || 'Erro ao alterar cargo.', 'error');
+                    loadUsersList(); // reset table values
+                } else {
+                    showToast(data.message, 'success');
+                    loadUsersList(); // reload values
+                }
+            } catch (err) {
+                console.error(err);
+                showToast('Erro de ligação ao alterar cargo.', 'error');
+            }
+        }
+
+        async function updateUserWallet(userId) {
+            const input = document.getElementById(`wallet-input-${userId}`);
+            if (!input) return;
+            const amount = parseFloat(input.value);
+
+            if (isNaN(amount) || amount < 0) {
+                showToast('Insere um valor de carteira válido.', 'error');
+                return;
+            }
+
+            try {
+                const res = await fetch(`/api/manager/users/${userId}/wallet`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ amount })
+                });
+
+                const data = await res.json();
+                if (!res.ok) {
+                    showToast(data.error || 'Erro ao atualizar saldo.', 'error');
+                } else {
+                    showToast(`Carteira atualizada para ${amount.toFixed(2)}€!`, 'success');
+                    loadUsersList();
+                }
+            } catch (err) {
+                console.error(err);
+                showToast('Erro ao ligar ao servidor.', 'error');
+            }
+        }
+
+        async function deleteUser(userId, name) {
+            if (!confirm(`Tens a certeza que pretendes ELIMINAR permanentemente a conta de "${name}"? Esta ação não pode ser desfeita.`)) {
+                return;
+            }
+
+            try {
+                const res = await fetch(`/api/manager/users/${userId}`, {
+                    method: 'DELETE'
+                });
+
+                const data = await res.json();
+                if (!res.ok) {
+                    showToast(data.error || 'Erro ao eliminar utilizador.', 'error');
+                } else {
+                    showToast(data.message || 'Utilizador removido com sucesso.', 'success');
+                    loadUsersList();
+                }
+            } catch (err) {
+                console.error(err);
+                showToast('Erro de rede ao apagar conta.', 'error');
+            }
+        }
+
+        async function loadEventsList() {
+            try {
+                const res = await fetch('/api/manager/events');
+                if (!res.ok) throw new Error();
+                const events = await res.json();
+
+                const tbody = document.getElementById('events-tbody');
+                tbody.innerHTML = '';
+
+                if (events.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted);">Não existem eventos criados no sistema.</td></tr>`;
+                    return;
+                }
+
+                events.forEach(evt => {
+                    const dateStr = new Date(evt.date).toLocaleDateString('pt-PT', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+                    const priceDisplay = parseFloat(evt.ticket_price) === 0 ? 'Grátis' : `${parseFloat(evt.ticket_price).toFixed(2)}€`;
+
+                    tbody.innerHTML += `
+                        <tr>
+                            <td style="font-weight:600; color:#fff;">${evt.title}</td>
+                            <td>${evt.producer_name}</td>
+                            <td>${dateStr}</td>
+                            <td>${evt.location}</td>
+                            <td>
+                                <span class="badge ${evt.has_seating ? 'badge-valid' : 'badge-consumed'}" style="margin-bottom:0.2rem; display:inline-block;">
+                                    ${evt.has_seating ? 'Com Lugares' : 'Sem Lugares'}
+                                </span><br>
+                                <span class="badge ${evt.featured ? 'badge-valid' : 'badge-consumed'}" style="background: ${evt.featured ? 'rgba(168,85,247,0.15)' : ''}; color: ${evt.featured ? 'var(--color-primary-hover)' : ''}; border-color: ${evt.featured ? 'rgba(168,85,247,0.3)' : ''}; display:inline-block;">
+                                    ${evt.featured ? 'Em Destaque' : 'Normal'}
+                                </span>
+                            </td>
+                            <td>
+                                <strong>Bilhetes:</strong> ${evt.tickets_sold}<br>
+                                <strong>Guestlists:</strong> ${evt.gl_entries}
+                            </td>
+                            <td>
+                                <button class="action-icon-btn" onclick="deleteEvent(${evt.id}, '${evt.title.replace(/'/g, "\\'")}')">
+                                    <i class="fa-solid fa-trash-can"></i>
+                                </button>
+                            </td>
+                        </tr>
+                    `;
+                });
+            } catch (err) {
+                console.error(err);
+                showToast('Falha ao carregar lista de eventos.', 'error');
+            }
+        }
+
+        async function deleteEvent(eventId, title) {
+            if (!confirm(`Pretendes ELIMINAR permanentemente o evento "${title}"? Todos os bilhetes e guestlists associados serão cancelados.`)) {
+                return;
+            }
+
+            try {
+                const res = await fetch(`/api/manager/events/${eventId}`, {
+                    method: 'DELETE'
+                });
+
+                const data = await res.json();
+                if (!res.ok) {
+                    showToast(data.error || 'Erro ao eliminar evento.', 'error');
+                } else {
+                    showToast(data.message || 'Evento apagado com sucesso.', 'success');
+                    loadEventsList();
+                    loadManagerDashboard(); // reload metrics
+                }
+            } catch (err) {
+                console.error(err);
+                showToast('Erro ao apagar evento.', 'error');
+            }
+        }
+    </script>
+</body>
+</html>
